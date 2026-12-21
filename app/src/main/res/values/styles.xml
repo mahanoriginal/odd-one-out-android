@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.OddOneOut" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:statusBarColor">#0B0F1A</item>
+        <item name="android:navigationBarColor">#0B0F1A</item>
+        <item name="android:windowBackground">#0B0F1A</item>
+    </style>
+</resources>

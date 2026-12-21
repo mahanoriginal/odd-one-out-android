@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Odd One Out — Social Deduction Party Game</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar" id="topbar">
+      <button class="icon-btn hidden" id="btn-back" aria-label="Back">←</button>
+      <div class="brand-mini" id="topbar-title">ODD ONE OUT</div>
+      <div class="topbar-right" id="topbar-badge"></div>
+    </header>
+
+    <!-- Main Dynamic View Container -->
+    <main id="view-root" class="view-root"></main>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
