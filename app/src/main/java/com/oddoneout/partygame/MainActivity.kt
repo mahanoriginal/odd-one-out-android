@@ -50,7 +50,7 @@ class MainActivity : AppCompatActivity() {
                 webView.evaluateJavascript(
                     "if (window.handleAndroidBack) { window.handleAndroidBack(); } else { 'EXIT'; }"
                 ) { result ->
-                    if (result == ""EXIT"" || result == "null") {
+                    if (result == "\"EXIT\"" || result == "null") {
                         finish()
                     }
                 }
