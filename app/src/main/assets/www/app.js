@@ -120,21 +120,18 @@
     return `${m}:${r < 10 ? "0" : ""}${r}`;
   }
 
-  // Load questions.json
+  // Load all 360 questions synchronously from questions.js (safe on Android WebView file:// & HTTP)
   async function loadQuestions() {
-    try {
-      const res = await fetch("questions.json");
-      const data = await res.json();
-      state.questions = Array.isArray(data) ? data : [];
-    } catch (e) {
-      state.questions = [
-        {
-          id: 1,
-          category: "Numbers & Habits",
-          majority: "How many hours of sleep do you usually get on a weeknight?",
-          imposter: "How many hours a day do you spend on your phone?"
-        }
-      ];
+    if (Array.isArray(window.QUESTIONS_DB) && window.QUESTIONS_DB.length > 0) {
+      state.questions = window.QUESTIONS_DB;
+    } else {
+      try {
+        const res = await fetch("questions.json");
+        const data = await res.json();
+        state.questions = Array.isArray(data) ? data : [];
+      } catch (e) {
+        state.questions = [];
+      }
     }
     render();
   }
