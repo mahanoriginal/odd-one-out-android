@@ -27,6 +27,7 @@
     view: isBrowserGuest ? "guest_join" : "home",
     questions: [],
     customQuestions: loadLocal("ooo_custom_questions", []),
+    importedQuestions: loadLocal("ooo_imported_questions", []),
     usedIds: new Set(),
 
     // Pass-and-Play State
@@ -137,7 +138,155 @@
   }
 
   function getAllQuestions() {
-    return state.questions.concat(state.customQuestions);
+    return state.questions.concat(state.customQuestions, state.importedQuestions);
+  }
+
+  // =========================================================
+  // AI QUESTION IMPORT / EXPORT
+  // =========================================================
+  function normalizeQuestionText(str) {
+    return String(str || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function pairKey(q) {
+    return normalizeQuestionText(q.majority) + "||" + normalizeQuestionText(q.imposter);
+  }
+
+  // Parse an import file's text. Returns {added, duplicates, invalid} and
+  // appends new pairs to state.importedQuestions (persisted).
+  function importQuestionsFromText(text) {
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch (_) {
+      // Tolerate AI output wrapped in markdown fences / surrounding prose:
+      // grab the outermost [...] array if present.
+      const start = text.indexOf("[");
+      const end = text.lastIndexOf("]");
+      if (start === -1 || end <= start) throw new Error("No JSON array found in file.");
+      data = JSON.parse(text.slice(start, end + 1));
+    }
+    const items = Array.isArray(data)
+      ? data
+      : data && Array.isArray(data.questions)
+        ? data.questions
+        : null;
+    if (!items) throw new Error("File must be a JSON array of question pairs.");
+
+    const seen = new Set(getAllQuestions().map(pairKey));
+    let added = 0, duplicates = 0, invalid = 0;
+    for (const item of items) {
+      if (!item || typeof item !== "object") { invalid++; continue; }
+      const majority = String(item.majority || item.main || "").trim();
+      const imposter = String(item.imposter || item.odd || "").trim();
+      if (!majority || !imposter || normalizeQuestionText(majority) === normalizeQuestionText(imposter)) {
+        invalid++;
+        continue;
+      }
+      const pair = {
+        id: 20000 + Date.now() + added,
+        category: String(item.category || "Custom").trim() || "Custom",
+        majority,
+        imposter
+      };
+      const key = pairKey(pair);
+      if (seen.has(key)) { duplicates++; continue; }
+      seen.add(key);
+      state.importedQuestions.push(pair);
+      added++;
+    }
+    if (added > 0) saveLocal("ooo_imported_questions", state.importedQuestions);
+    return { added, duplicates, invalid };
+  }
+
+  function copyTextToClipboard(text) {
+    const fallback = () => {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand("copy"); } catch (_) {}
+      document.body.removeChild(ta);
+      return ok;
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).then(() => true).catch(() => fallback());
+    }
+    return Promise.resolve(fallback());
+  }
+
+  function buildAiPrompt() {
+    const existing = getAllQuestions().map((q) => "- " + q.majority).join("\n");
+    return [
+      "You are creating question pairs for the party game \"Odd One Out\".",
+      "",
+      "How the game works: every player secretly receives a question and writes an answer.",
+      "All players get the SAME \"majority\" question, except ONE imposter who gets a different",
+      "\"imposter\" question. Then all answers are revealed together and everyone must find",
+      "whose answer does not fit the majority question.",
+      "",
+      "CRITICAL RULE: the majority and imposter questions must produce answers of the SAME",
+      "TYPE and similar range, so the imposter's answer blends in. Examples:",
+      "- both answers are numbers (\"How many hours do you sleep?\" / \"How many hours are you on your phone?\")",
+      "- both answers are colors, both are names of people, both are foods, both are places,",
+      "  both are yes/no, both are a rating from 1 to 10, both are a year, etc.",
+      "If the answer types differ, the imposter is instantly obvious and the pair is useless.",
+      "The two questions must still be clearly different questions, not rewordings of each other.",
+      "",
+      "Create 50 NEW question pairs. Family-friendly, funny, easy to answer quickly, varied",
+      "categories (use categories like \"Numbers & Habits\", \"Food & Lifestyle\",",
+      "\"Pop Culture & Media\", \"People in This Room\", \"Wild & Hypothetical\", or your own).",
+      "",
+      "Reply with ONLY a JSON array, no explanation, no markdown fences, in exactly this format:",
+      '[{"category":"Numbers & Habits","majority":"...","imposter":"..."}]',
+      "",
+      "Do NOT repeat or closely reword any of these existing majority questions:",
+      existing
+    ].join("\n");
+  }
+
+  function exportQuestions() {
+    const data = getAllQuestions().map((q) => ({
+      category: q.category || "Custom",
+      majority: q.majority,
+      imposter: q.imposter
+    }));
+    const text = JSON.stringify(data, null, 2);
+    // Android WebView silently drops Blob downloads (no DownloadListener for
+    // blob: URLs), so in the app go straight to the clipboard.
+    if (hasAndroidBridge) {
+      copyTextToClipboard(text).then((ok) =>
+        showToast(ok ? "Exported " + data.length + " pairs — copied to clipboard, paste into a .json file." : "Export failed.")
+      );
+      return;
+    }
+    let downloaded = false;
+    try {
+      const blob = new Blob([text], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "odd-one-out-questions.json";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      downloaded = true;
+    } catch (_) {}
+    if (downloaded) {
+      showToast("Exported " + data.length + " question pairs.");
+    } else {
+      copyTextToClipboard(text).then((ok) =>
+        showToast(ok ? "Download unavailable — questions copied to clipboard." : "Export failed.")
+      );
+    }
   }
 
   // Android Back Button Hook
@@ -276,6 +425,22 @@
         <button class="btn btn-secondary" id="go-rules">📖 How to Play</button>
         <button class="btn btn-secondary" id="go-custom">✨ Custom Qs</button>
       </div>
+
+      <div class="spacer-sm"></div>
+      <div class="card">
+        <div class="section-title">🤖 AI Questions</div>
+        <p class="muted" id="ai-count">${state.questions.length} built-in + ${state.importedQuestions.length} imported</p>
+        <div class="btn-row">
+          <button class="btn btn-secondary" id="ai-import">📥 Import questions</button>
+          <button class="btn btn-secondary" id="ai-export">📤 Export questions</button>
+        </div>
+        <div class="spacer-sm"></div>
+        <div class="btn-row">
+          <button class="btn btn-secondary" id="ai-prompt">🤖 Copy AI prompt</button>
+          <button class="btn btn-secondary" id="ai-clear">🗑 Clear imported</button>
+        </div>
+        <input type="file" id="ai-file" accept=".json,.txt,application/json,text/plain" class="hidden" />
+      </div>
     `;
 
     document.getElementById("go-pnp").onclick = () => {
@@ -300,6 +465,44 @@
     document.getElementById("go-custom").onclick = () => {
       state.view = "custom_questions";
       render();
+    };
+    const aiFile = document.getElementById("ai-file");
+    document.getElementById("ai-import").onclick = () => aiFile.click();
+    aiFile.onchange = () => {
+      const file = aiFile.files && aiFile.files[0];
+      aiFile.value = "";
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const r = importQuestionsFromText(String(reader.result || ""));
+          vibrate(20);
+          showToast(`Added ${r.added} new, skipped ${r.duplicates} duplicates, ${r.invalid} invalid`);
+          render();
+        } catch (e) {
+          showToast("Import failed: " + e.message);
+        }
+      };
+      reader.onerror = () => showToast("Could not read that file.");
+      reader.readAsText(file);
+    };
+    document.getElementById("ai-export").onclick = () => exportQuestions();
+    document.getElementById("ai-prompt").onclick = () => {
+      copyTextToClipboard(buildAiPrompt()).then((ok) =>
+        showToast(ok ? "AI prompt copied — paste it into any AI chat." : "Copy failed.")
+      );
+    };
+    document.getElementById("ai-clear").onclick = () => {
+      if (!state.importedQuestions.length) {
+        showToast("No imported questions to clear.");
+        return;
+      }
+      if (confirm(`Delete all ${state.importedQuestions.length} imported questions? Built-in and custom pairs stay.`)) {
+        state.importedQuestions = [];
+        saveLocal("ooo_imported_questions", state.importedQuestions);
+        showToast("Imported questions cleared.");
+        render();
+      }
     };
   }
 
@@ -844,8 +1047,8 @@
       state.net.baseUrl = "http://127.0.0.1:" + info.port;
       state.net.hostInfo = info;
 
-      // Sync custom questions to local server
-      for (const cq of state.customQuestions) {
+      // Sync custom + imported questions to local server
+      for (const cq of state.customQuestions.concat(state.importedQuestions)) {
         try {
           await apiPost("/api/add_custom_question", {
             majority: cq.majority,
