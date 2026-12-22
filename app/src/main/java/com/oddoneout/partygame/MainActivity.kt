@@ -35,7 +35,7 @@ class MainActivity : AppCompatActivity() {
         fileChooserCallback = null
     }
     private var gameServer: GameServer? = null
-    private val serverPort = 8080
+    private var serverPort = 8080
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -109,8 +109,23 @@ class MainActivity : AppCompatActivity() {
         fun startHostServer(): String {
             return try {
                 gameServer?.stop()
-                val server = GameServer(applicationContext, serverPort)
-                server.start()
+                gameServer = null
+                // Port 8080 may still be held (other game app hosting, or TIME_WAIT
+                // after a previous room): walk up until one binds.
+                var server: GameServer? = null
+                var lastError: Exception? = null
+                for (candidate in 8080..8099) {
+                    try {
+                        val attempt = GameServer(applicationContext, candidate)
+                        attempt.start()
+                        server = attempt
+                        serverPort = candidate
+                        break
+                    } catch (e: Exception) {
+                        lastError = e
+                    }
+                }
+                if (server == null) throw lastError ?: Exception("Could not start local server.")
                 gameServer = server
                 val ips = NetworkUtils.getLocalIpAddresses()
                 val primaryIp = ips.firstOrNull() ?: "192.168.43.1"
